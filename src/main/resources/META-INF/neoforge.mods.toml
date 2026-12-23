@@ -1,25 +1,3 @@
-# ============================================================================
-# 投影：魂归来兮 — NeoForge 1.21.1 模组元数据
-#
-# 编码：本文件按 UTF-8 读取；中文 displayName/description 直接写死，避免 Gradle/平台编码问题。
-# 占位符（美元符号加大括号形式）由 Gradle ProcessResources 或 scripts/build_mod.py 展开。
-#
-# 依赖要点：
-#   * 目标"投影/Litematica"在 NeoForge 1.21.1 上的实际模组是 Forgematica：
-#       - 真 modId = forgematica（stub modId = litematica，与真 mod 在同一个 jar 里）
-#       - 其依赖 Mafglib：真 modId = mafglib（stub modId = malilib）
-#     所以 required 写 forgematica + mafglib，而不是只写 litematica/malilib。
-#   * 精妙背包（sophisticatedbackpacks，依赖 sophisticatedcore）写 optional：
-#     不装也能加载；代码中必须用 ModList.get().isLoaded(...) 守卫 + 类隔离，不能顶层静态引用 SB 类。
-#   * 关于 displayTest（重要，已核实）：
-#       NeoForge 21.1.233 的 FML 4.0.42 不再读取 displayTest 键（loader/neoforge jar 中均无此字符串），
-#       它只是 Forge 时代的遗留字段，写了也会被忽略。NeoForge 21.1 的客户端/服务端兼容性由
-#       （a）required/optional 依赖 与（b）网络 payload 的 optional 协商（PayloadRegistrar.optional()）决定。
-#       因此本文件不写 displayTest；后续加"可选服务端助手"时，把自定义 payload 全部用 .optional() 注册即可，
-#       不需要 displayTest。若目标版本回退到旧 NeoForge/Forge，再按旧文档补 IGNORE_ALL_VERSION(S)。
-#   * 依赖 side：forgematica/mafglib 是客户端模组，side="CLIENT"；NeoForge/Minecraft 为 BOTH；
-#     精妙背包为 optional，side="BOTH"（服务端助手需要服务端也能识别 SB）。
-# ============================================================================
 modLoader="javafml"
 loaderVersion="${loader_version_range}"
 license="${mod_license}"
