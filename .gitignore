@@ -1,0 +1,16 @@
+/.gradle/
+/build/
+/run/
+/libs/
+/cpjars/
+/local-repo/
+.idea/
+.vscode/
+*.iml
+*.jar
+*.log
+*.log.gz
+*.litematic
+*.pyc
+__pycache__/
+.env*

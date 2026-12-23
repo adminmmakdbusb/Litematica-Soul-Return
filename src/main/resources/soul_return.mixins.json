@@ -1,0 +1,16 @@
+{
+  "required": true,
+  "package": "com.soulreturn.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "minVersion": "0.8",
+  "client": [
+    "GuiConfigsMixin",
+    "ClientCommonPacketListenerMixin",
+    "ClientPacketListenerMixin",
+    "ClientLevelAccessor",
+    "MinecraftSetScreenMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
