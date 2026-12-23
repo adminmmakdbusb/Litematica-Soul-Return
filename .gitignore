@@ -11,6 +11,9 @@
 *.log
 *.log.gz
 *.litematic
-*.pyc
-__pycache__/
 .env*
+!gradle/wrapper/gradle-wrapper.jar
+/scripts/
+/smoke/
+/src/test/
+/docs/
