@@ -6,146 +6,145 @@
 
 **我热爱建造，但我不一定热爱重复十万次的右键。**
 
-Minecraft 1.21.1 · NeoForge · Forgematica 纯客户端附属
-
-[玩家指南](docs/player-guide.md) · [0.4.11 更新说明](docs/release-0.4.11.md) · [构建与测试](docs/build.md) · [版本归档](https://github.com/adminmmakdbusb/Litematica-Soul-Return/releases)
-
 </div>
 
-下班后只剩一个小时，也可以来参与服务器的大工程。你准备材料、选好投影，角色负责沿途取料、逐层放置、核对漏块，最后尝试回到出发点。这趟往返就是「魂归来兮」。
-
-生存模式实际消耗建材，无需 OP。请先确认服务器允许自动建造。角色会实际移动，服务器仍可拒绝操作或修正位置。首次使用建议备份世界，拿普通材料从小图开始。
-
-## 开始建造
-
-1. 客户端安装 NeoForge 21.1.233 起、Forgematica 0.4.2 起和 Mafglib 0.4.3 起。原版背包即可工作。精妙背包和 Tom’s Simple Storage 高级无线终端均可选。
-2. 在投影快捷键页绑定绿色的 **开始魂归来兮**，切换到原理图放置模式，选中已加载的投影。
-3. 按键开工，再按一次取消。已放好的方块会保留，下次开始时重新比较现场。最后看聊天报告，确认缺料、不可达和属性差异。
-
-这里按 Git 标签归档源码。首个公开快照是 [v0.4.11](https://github.com/adminmmakdbusb/Litematica-Soul-Return/tree/v0.4.11)，源码压缩包需要先构建才能安装。
-
-## 一张蓝图怎样变成一次任务
-
-[主控制器](src/main/java/com/soulreturn/print/SoulReturnController.java) 每个客户端 tick 推进当前阶段。以一堵已经完成一半的墙为例，预检会跳过正确的一半，记下挡路的旧方块，只把能补上的部分交给打印机。默认不会拆掉已有建筑。
+## 01 / 执行状态机
 
 ~~~mermaid
-flowchart TD
-    A[选中投影] --> B[扫描启用的子区域并变换坐标]
-    B --> C{比较世界与目标}
-    C -->|已正确| D[计入完成数]
-    C -->|占用或不支持| E[记录差异]
-    C -->|可放置| F[按高度分层]
-    F --> G[生存模式按条件预热物资]
-    G --> H[选工作点并批量放置]
-    H --> I[尝试有支撑的普通告示牌]
-    I --> J[等待世界更新并核对本层]
-    J --> K[对符合条件的漏格逐格补一次]
-    K --> L{还有下一层吗}
-    L -->|有| H
-    L -->|无| M[全局复核]
-    M --> N[正常收尾并尝试返魂]
-    X[途中取消] --> O[保留现状并尝试返魂]
+stateDiagram-v2
+    IDLE --> VALIDATING
+    VALIDATING --> WARMUP : 生存预热
+    VALIDATING --> PRINTING : 跳过预热
+    WARMUP --> PRINTING
+    PRINTING --> LAYER_VERIFY : 主体与告示牌完成
+    LAYER_VERIFY --> RETRY : 存在可补目标
+    LAYER_VERIFY --> PRINTING : 下一层
+    RETRY --> PRINTING : 下一层
+    LAYER_VERIFY --> FINAL_VERIFY : 末层无补漏
+    RETRY --> FINAL_VERIFY : 末层补漏结束
+    FINAL_VERIFY --> RETURN
+    RETURN --> IDLE
 ~~~
 
-**为什么会有两次核对？** 层内核对给尚未落地的方块一次补放机会。整体验证再看最终世界状态。发出一次使用动作不等于服务器接受了一次放置。告示牌也分别统计牌体和内容，新增牌体不会自动填字。
+[SoulReturnController](src/main/java/com/soulreturn/print/SoulReturnController.java) 以客户端 tick 推进。外层 `Phase` 控制任务生命周期，内层 `Stage` 控制工作点规划、移动、放置和等待世界更新。图示为正常路径。执行中取消会中止新放置，已发送的交互不回滚。
 
-## 如何少走路、少换手
-
-一个工作点可以覆盖多个目标。控制器在目标层上方两至三格选择能交互的位置，按实际距离计算覆盖范围。片内先看支撑是否就绪，再尽量延续当前材料，蛇形顺序用于减少折返。比如墙面夹着几扇窗，站在同一处能放多块砖时，可以先把能放的砖连起来做。
+## 02 / 目标集与工作点
 
 ~~~mermaid
 flowchart LR
-    A[本层剩余目标] --> B[选覆盖多个目标的工作点]
-    B --> C{沿坐标轴可直接通过吗}
-    C -->|可以| D[移动]
-    C -->|受阻| E[从两端搜索可行路径]
-    E -->|本拍预算耗尽| F[保存搜索进度]
-    F --> E
-    E -->|找到通路| D
-    E -->|不可达| G[换候选点或报告]
-    D --> H[到达并确认手持材料]
-    H --> I[连续放置可达目标]
+    A[启用的子区域] --> B[坐标与状态变换]
+    B --> C{世界差分}
+    C -->|正确| D[计入完成]
+    C -->|占用或不支持| E[记录差异]
+    C -->|可放置| F[按 Y 升序分层]
+    F --> G[工作点覆盖集]
+    G --> H[批量放置]
+    H --> I[普通告示牌]
+    I --> J[层内复核]
+    J --> K[逐格单次补漏]
 ~~~
 
-[寻路器](src/main/java/com/soulreturn/path/PathFinder.java) 在去程使用双向 A*，两端相遇就可以拼接路径，不保证全局最短。补漏给每个漏格单独找位置，搜索预算更小。返程使用三维 A*。封闭空间、区块未加载和服务器回拉都可能影响结果。
+- [目标分类](src/main/java/com/soulreturn/print/TargetClassifier.java) 排除空气和结构空位，区分可放置差异、占用冲突与不可处理状态。默认保留已有方块。
+- 工作点候选位于目标层上方 2 或 3 格。按交互距离构造覆盖集，优先覆盖更多未完成目标。片内依次考虑支撑、同材连续性和蛇形原序。
+- [SignPass](src/main/java/com/soulreturn/print/SignPass.java) 延迟处理依赖支撑面的立式、墙面告示牌。牌体与文本分别验证，不写入文字。
+- 层内补漏仅对仍满足放置条件的目标独立寻路一次。最终统计以世界回读为准。
 
-## 生存取料如何与打印配合
+## 03 / 路径搜索
 
-假设下一格要放云杉木门，手里还拿着石砖。热栏有门就切槽，主背包有门就换位。只有本地没有门时才需要访问外部存储。若背包已满，打印机会自己寻找安全的暂存位置。工具和受保护物品不会被当作普通余料腾走。
+~~~mermaid
+flowchart LR
+    A[候选工作点] --> B{轴向直连}
+    B -->|可达| C[移动]
+    B -->|阻塞| D[双向 A∗]
+    D -->|预算耗尽| E[保存两侧搜索状态]
+    E -->|下一 tick| D
+    D -->|相遇| F[拼接路径]
+    F --> C
+    D -->|搜索失败| G[切换候选点]
+~~~
+
+[PathFinder](src/main/java/com/soulreturn/path/PathFinder.java) 优先扩展较小的搜索前沿，首次相遇即返回可行路径，不保证全局最短。返程独立执行三维 A*。
+
+| 搜索阶段 | 每 tick 扩展预算 | 单次节点上限 |
+| --- | ---: | ---: |
+| 批量放置 | 1,500 | 20,000 |
+| 逐格补漏 | 300 | 12,000 |
+
+## 04 / 生存供料
 
 ~~~mermaid
 flowchart TD
-    A[当前需要的建材] --> B{热栏有吗}
-    B -->|有| C[选中热栏]
-    B -->|无| D{主背包有吗}
-    D -->|有| E[与工作手换位]
-    D -->|无| F{有安全接收空间吗}
-    F -->|无| G[合并或暂存可移动的旧料]
-    G -->|已腾位| H[请求外部取料]
-    G -->|无法安全腾位| X[等待恢复或保护性停止]
-    F -->|有| H
-    H --> I[按可用来源尝试精妙背包和终端]
-    I -->|已到账| B
-    I -->|缺料或无法确认| J[记录并限制后续请求]
-    C --> K[核对选槽与实际手持物]
+    A[当前目标] --> B{热栏命中}
+    B -->|是| C[选槽]
+    B -->|否| D{主背包命中}
+    D -->|是| E[与工作手换位]
+    D -->|否| F{有接收空间}
+    F -->|否| G[合并或暂存旧料]
+    G -->|腾位成功| H[访问外部来源]
+    G -->|无安全候选| I[空间等待与保护]
+    F -->|是| H
+    H -->|确认到账| B
+    H -->|缺料或未确认| J[记录并限制后续请求]
+    C --> K[核对选槽与实物]
     E --> K
-    K -->|一致| L[发出放置动作]
-    K -->|未同步| M[等待手持确认]
-    M --> K
+    K -->|一致| L[发送放置交互]
 ~~~
 
-[打印取料](src/main/java/com/soulreturn/material/MaterialRuntime.java) 和 [手持确认](src/main/java/com/soulreturn/material/SurvivalHand.java) 分开计时。角色赶路时可以推进取料。即使背包已有门，切手尚未确认时也不能拿着石砖去点门的位置。创造模式另走 [创造物品处理](src/main/java/com/soulreturn/print/CreativeItems.java)。
+[MaterialRuntime](src/main/java/com/soulreturn/material/MaterialRuntime.java) 允许移动与供料重叠。打印请求可独立访问精妙背包和高级无线终端。预取未命中时直接走前台取料路径。[SurvivalHand](src/main/java/com/soulreturn/material/SurvivalHand.java) 独立跟踪选槽同步，供料完成不直接解除放置等待。
 
-## 预取和回收共用哪些格子
-
-打印机可以直接取料。预取利用空闲时间提前搬运，GC 负责回收低价值缓存。三者共用背包和菜单，按 tick 协调操作，不会同时操纵两个外部窗口。
+## 05 / 预取、回收与菜单复用
 
 ~~~mermaid
-flowchart TD
-    A[当前工作点与后续层的材料需求] --> B[扣除本地已有数量]
-    B --> C{是否有空闲格和操作机会}
-    C -->|有| D[按紧急程度生成短队列]
-    C -->|无| E[让打印机继续直取]
-    D --> F{已有菜单能处理相近任务吗}
-    F -->|能且未超过让位上限| G[复用当前菜单]
-    F -->|不能| H[处理队首请求]
-    G --> I[确认到账后重算需求]
+flowchart LR
+    A[工作点与后续层需求] --> B[扣除本地库存]
+    B --> C{公共格预算}
+    C -->|充足| D[候选请求排序]
+    C -->|不足| E[评估回收候选]
+    E -->|可回收| F[归还旧料]
+    D --> G[选择来源与复用菜单]
+    G --> H[提交单笔操作]
+    F --> I[更新库存快照]
     H --> I
-    I --> A
-    J[储备不足或缓存已用完] --> K[回收符合条件的旧料]
-    K --> C
+    I --> B
 ~~~
 
-| 机制 | 决策依据 |
+| 模块 | 约束 |
 | --- | --- |
-| [空位预算](src/main/java/com/soulreturn/material/SlotBudget.java) | 工作手随选槽变化。主背包尽量留两个动态空格给换料。若主背包空三格、热栏空一格，在预留两格时公共预算为两格。满包开工时不会凭空多出两格。 |
-| [需求预测](src/main/java/com/soulreturn/material/DemandWindow.java) | 从已规划的放置次序估计下次使用距离和剩余需求，优先照顾眼前工作点。实际进度一变就重算。 |
-| [菜单调度](src/main/java/com/soulreturn/material/StorageQueue.java) | 最多看八笔候选。最紧急的首项优先，其他任务可为同窗口请求连续让位最多三次。物品已满一组、需求仍超出且空间充裕时才考虑第二组。 |
-| [缓存回收](src/main/java/com/soulreturn/material/CachePolicy.java) | 优先处理后续不再需要的缓存。没有公共空位时，只有新需求评分更高才考虑替换。玩家自带建材可以消耗，普通余料可能跨容器暂存。 |
+| [SlotBudget](src/main/java/com/soulreturn/material/SlotBudget.java) | 公共格预算 = 热栏空格 + max(0, 主背包空格 − 预留数)。主背包目标预留两格，工作手随选槽变化。 |
+| [DemandWindow](src/main/java/com/soulreturn/material/DemandWindow.java) | 按物品维护当前层、后续层与剩余总量。工作点顺序提供下次使用距离。 |
+| [StorageQueue](src/main/java/com/soulreturn/material/StorageQueue.java) | 保留前 8 笔候选，按优先级、距离升序、评分降序排列。首要请求禁止让位，其余请求可连续让位至多 3 次以复用菜单。 |
+| [CachePolicy](src/main/java/com/soulreturn/material/CachePolicy.java) | 优先回收剩余需求为零的缓存。公共格耗尽时仅允许高分需求置换低分缓存。工具与受保护物品排除在外。 |
 
-## 如何判断终端真的交了货
+## 06 / 终端收货与结算
 
-例如请求一组 64 个方块，背包只增加 17 个。即使菜单显示扣了 64 个，也至多按有证据的 17 个入账。网络延迟时立即重发可能重复取货，因此同一笔请求需要先等结果。
+[TerminalPull](src/main/java/com/soulreturn/material/TerminalPull.java) 将一次 `SHIFT_PULL` 绑定到原菜单。请求前记录玩家 36 格同类总量、空槽集合与终端库存。旧菜单更新不得跨会话复用。
 
 ~~~mermaid
-flowchart TD
-    A[记录菜单身份和背包基线] --> B[只发送一次整组请求]
-    B --> C[观察同类物品净增和终端库存变化]
-    C --> D{证据能否对上}
-    D -->|能| E[按确认数量入账]
-    D -->|暂时不能| F{原菜单仍有效且未超时吗}
-    F -->|是| C
-    F -->|否| G[有限复核并隔离旧菜单消息]
-    G -->|证据充分| E
-    G -->|仍不确定| H[暂停该物品外取并报告]
+sequenceDiagram
+    participant R as MaterialRuntime
+    participant T as TssSource
+    participant M as 当前菜单
+    R->>T: 提交取料
+    T->>M: SHIFT_PULL × 1
+    loop 等待一致证据或超时
+        M-->>T: 库存更新与槽位回报
+        T->>T: 比对终端扣减和玩家净增
+    end
+    alt 收货证据充分
+        T-->>R: 核准实收量
+    else 零到账或计数冲突
+        T-->>R: 有限复核
+        R->>R: 未确认则暂停该物品外取
+    end
 ~~~
 
-[终端收货](src/main/java/com/soulreturn/material/TerminalPull.java) 对有疑问的请求最多等待 60 个来源运行 tick 再进入复核。换了菜单后，旧菜单的消息不能给新请求作证。
+原菜单等待上限为 60 个来源 tick。若终端扣减小于玩家净增，额外检查原空槽、服务端槽位回报、当前实物与单组上限。正常结束时按来源核算可归还的整堆余料，包含工作手。取消不强制清仓。
 
-正常完成时检查手中和背包的可归还整堆余料。混源、拒收或中途取消都可能留下物品。取消后也可能收到已发出的取料。**部分联机库存快照仍有差额**，[物资核对](src/main/java/com/soulreturn/material/MaterialBalance.java) 只能记录客户端看到的变化，无法证明服务器端逐件守恒。建议先用个人存储小规模试打，避开自动清仓或多人同时操作的仓库。
+[MaterialBalance](src/main/java/com/soulreturn/material/MaterialBalance.java) 独立记录两个量。取入与退回均以玩家背包为参照。
 
-## 版本与使用范围
+```text
+玩家净耗 = 期初持有 + 确认取入 − 确认退回 − 期末持有
+来源差额 = 期初库存 − 期末库存 − 确认取入 + 确认退回
+```
 
-- [玩家指南](docs/player-guide.md) 说明依赖、配置和已知限制。投影原有材料预览仍不统计外部库存。
-- [构建与测试](docs/build.md) 说明如何从源码生成 JAR、运行模拟以及读日志。
-- 代码公开供阅读。沿用模组元数据中的 **All Rights Reserved**，未另行授予开源许可。
+联机快照存在采样时差和外部写入。来源差额仅作诊断，无法据此证明服务端物资守恒。
